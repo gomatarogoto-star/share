@@ -21,13 +21,19 @@
   .grid.one { grid-template-columns:1fr; }
   .grid span { position:absolute; left:4px; top:4px; background:rgba(0,0,0,.6); color:#fff; font-size:12px; padding:1px 6px; border-radius:8px; }
   .msg { color:var(--sub); font-size:13px; min-height:1.2em; }
+  .prog { height:10px; background:var(--line); border-radius:6px; overflow:hidden; }
+  .prog div { height:100%; width:0; background:#4caf50; transition:width .2s; }
+  .pct { font-size:13px; color:var(--sub); margin:4px 0 0; }
+  button:disabled { opacity:.55; }
 </style>
 </head>
 <body>
 <main>
   <h1>Appleの探すアプリ対応のタグが、トクトクSALEで今なら安い🔑</h1>
+  <div class="prog"><div id="bar"></div></div>
+  <p class="pct" id="pct">読み込み中 0%</p>
   <div class="btns">
-    <button id="share">動画と文章をTikTokに渡す</button>
+    <button id="share" disabled>動画と文章をTikTokに渡す</button>
     <button id="copy" class="sub">文章をコピー</button>
     <button id="save" class="sub">動画を保存</button>
   </div>
@@ -66,9 +72,38 @@ document.getElementById('save').onclick = async () => {
 };
 
 // 共有はボタンを押した直後でないと開けないので、画像はページを開いた時点で読み込んでおく
+// どこまで読み込んだかをバーと％で出す（2026-12-15「どれぐらい読み込んでいるかわからない」）
 let shareFiles = null;
-Promise.all(files.map(f => fetch(f).then(r => r.blob())))
-  .then(blobs => { shareFiles = blobs.map((b, i) => new File([b], files[i], { type: files[i].endsWith('.mp4') ? 'video/mp4' : 'image/jpeg' })); })
+const shareBtn = document.getElementById('share');
+const shareLabel = shareBtn.textContent;
+const got = files.map(() => 0), size = files.map(() => 0);
+const mb = n => (n / 1048576).toFixed(1);
+function showProgress() {
+  const a = got.reduce((x, y) => x + y, 0), t = size.reduce((x, y) => x + y, 0);
+  const p = t ? Math.min(100, Math.floor(a / t * 100)) : 0;
+  document.getElementById('bar').style.width = p + '%';
+  document.getElementById('pct').textContent = t ? `読み込み中 ${p}%（${mb(a)} / ${mb(t)} MB）` : `読み込み中（${mb(a)} MB）`;
+  shareBtn.textContent = `読み込み中 ${p}%`;
+}
+async function load(f, i) {
+  const r = await fetch(f);
+  size[i] = Number(r.headers.get('content-length')) || 0;
+  if (!r.body) { const b = await r.blob(); got[i] = b.size; showProgress(); return b; }
+  const rd = r.body.getReader(), parts = [];
+  for (;;) {
+    const { done, value } = await rd.read();
+    if (done) break;
+    parts.push(value); got[i] += value.length; showProgress();
+  }
+  return new Blob(parts);
+}
+Promise.all(files.map(load))
+  .then(blobs => {
+    shareFiles = blobs.map((b, i) => new File([b], files[i], { type: files[i].endsWith('.mp4') ? 'video/mp4' : 'image/jpeg' }));
+    document.getElementById('bar').style.width = '100%';
+    document.getElementById('pct').textContent = '読み込み完了。TikTokに渡せます';
+    shareBtn.textContent = shareLabel; shareBtn.disabled = false;
+  })
   .catch(e => msg('画像の読み込みに失敗しました: ' + e.message));
 
 document.getElementById('share').onclick = () => {
